@@ -51,9 +51,31 @@ services:
       - imdb_net
 
 
+  datanode2:
+    build:
+      context: ./hadoop
+    image: imdb-hadoop:3.3.6
+    container_name: imdb_datanode2
+    restart: unless-stopped
+    hostname: datanode2
+    command: [ 'hdfs', 'datanode']
+    ports:
+      - '9865:9864'
+    volumes:
+      - ./hadoop-config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hadoop-config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - datanode2_data:/opt/hadoop/data/datanode
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      - imdb_net
+
+
 volumes:
   namenode_data:
   datanode1_data:
+  datanode2_data:
 
 networks:
   imdb_net:
