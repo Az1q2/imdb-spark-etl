@@ -1,0 +1,83 @@
+services:
+  namenode:
+    build:
+      context: ./hadoop
+    image: imdb-hadoop:3.3.6
+    container_name: imdb_namenode
+    hostname: namenode
+    restart: unless-stopped
+    command:
+      - bash
+      - -c
+      - |
+        if [ ! -d /opt/hadoop/data/namenode/current ]; then
+          hdfs namenode -format -force -nonInteractive
+        fi
+        hdfs namenode
+    ports:
+      - "9870:9870"
+    volumes:
+      - ./hadoop-config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hadoop-config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - namenode_data:/opt/hadoop/data/namenode
+      - ${IMDB_DATA_DIR}:/data/imdb:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=NameNodeStatus >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - imdb_net
+
+
+  datanode1:
+    build:
+      context: ./hadoop
+    image: imdb-hadoop:3.3.6
+    container_name: imdb_datanode1
+    restart: unless-stopped
+    hostname: datanode1
+    command: ['hdfs', 'datanode']
+    ports:
+      - '9864:9864'
+    volumes:
+      - ./hadoop-config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hadoop-config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - datanode1_data:/opt/hadoop/data/datanode
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      - imdb_net
+
+
+  datanode2:
+    build:
+      context: ./hadoop
+    image: imdb-hadoop:3.3.6
+    container_name: imdb_datanode2
+    restart: unless-stopped
+    hostname: datanode2
+    command: [ 'hdfs', 'datanode']
+    ports:
+      - '9865:9864'
+    volumes:
+      - ./hadoop-config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hadoop-config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - datanode2_data:/opt/hadoop/data/datanode
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      - imdb_net
+
+
+volumes:
+  namenode_data:
+  datanode1_data:
+  datanode2_data:
+
+networks:
+  imdb_net:
+    driver: bridge
+
