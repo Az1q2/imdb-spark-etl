@@ -95,6 +95,7 @@ services:
       - ./hadoop-config/core-site.xml:/opt/spark/conf/core-site.xml:ro
       - ./hadoop-config/hdfs-site.xml:/opt/spark/conf/hdfs-site.xml:ro
       - ./spark-config/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./jobs:/opt/spark/jobs:ro
     healthcheck:
       test: [ "CMD-SHELL", "curl -fsS http://localhost:8080 >/dev/null || exit 1" ]
       interval: 10s
@@ -130,6 +131,7 @@ services:
       - ./hadoop-config/core-site.xml:/opt/spark/conf/core-site.xml:ro
       - ./hadoop-config/hdfs-site.xml:/opt/spark/conf/hdfs-site.xml:ro
       - ./spark-config/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./jobs:/opt/spark/jobs:ro
     depends_on:
       spark-master:
         condition: service_healthy
