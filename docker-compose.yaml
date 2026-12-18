@@ -136,6 +136,29 @@ services:
     networks:
       - imdb_net
 
+  spark-history:
+    build:
+      context: ./spark
+    container_name: imdb_spark_history
+    hostname: spark-history
+    image: imdb-spark:3.5.10
+    restart: unless-stopped
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.history.HistoryServer
+    environment:
+      - HADOOP_CONF_DIR=/opt/spark/conf
+    ports:
+      - '18080:18080'
+    volumes:
+      - ./hadoop-config/core-site.xml:/opt/spark/conf/core-site.xml:ro
+      - ./hadoop-config/hdfs-site.xml:/opt/spark/conf/hdfs-site.xml:ro
+      - ./spark-config/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+    depends_on:
+      namenode:
+        condition: service_healthy
+    networks:
+      - imdb_net
 
 volumes:
   namenode_data:
