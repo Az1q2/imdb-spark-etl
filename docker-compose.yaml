@@ -71,6 +71,37 @@ services:
     networks:
       - imdb_net
 
+  spark-master:
+    build:
+      context: ./spark
+    image: imdb-spark:3.5.10
+    container_name: imdb_spark_master
+    hostname: spark-master
+    restart: unless-stopped
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+      - --port
+      - "7077"
+      - --webui-port
+      - "8080"
+    environment:
+      - HADOOP_CONF_DIR=/opt/spark/conf
+    ports:
+      - '8080:8080'
+    volumes:
+      - ./hadoop-config/core-site.xml:/opt/spark/conf/core-site.xml:ro
+      - ./hadoop-config/hdfs-site.xml:/opt/spark/conf/hdfs-site.xml:ro
+      - ./spark-config/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -fsS http://localhost:8080 >/dev/null || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - imdb_net
 
 volumes:
   namenode_data:
