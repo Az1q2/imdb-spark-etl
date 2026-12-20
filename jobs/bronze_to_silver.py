@@ -19,6 +19,8 @@ RATINGS_SCHEMA = StructType([
     StructField("numVotes", IntegerType(), True),
 ])
 
+SILVER_PATH = "hdfs://namenode:8020/imdb/silver/movies"
+
 def read_imdb_tsv(spark: SparkSession, path: str, schema: StructType) -> DataFrame:
     return (
         spark.read.option('sep', '\t')
@@ -117,9 +119,8 @@ def main() -> None:
         total_rows = validate_silver(movies)
         # вместо 353025 -> 313,025
         print(f'Этап сильвер закончен: кол-во строк {total_rows:,}')
-        movies.printSchema()
-        # truncate=False убирает '...', если строчка длинная
-        movies.show(5, truncate=False)
+        movies.repartition('decade').write.mode('overwrite').partitionBy('decade').parquet(SILVER_PATH)
+        movies.unpersist()
 
 if __name__ == '__main__':
     main()
