@@ -55,6 +55,22 @@ def clean_and_join(basics: DataFrame, ratings: DataFrame) -> DataFrame:
 
     return movies.join(ratings_clean, on='tconst', how='inner')
 
+def add_features(df: DataFrame) -> DataFrame:
+    # обычный шаблон, не считает сразу
+    log_votes = F.log10(F.col('num_votes'))
+    genres_array = F.split(F.col('genres'), ',')
+
+    return (
+        df.withColumn('log_votes', log_votes)
+        # счётчик накрутки
+        .withColumn('rating_to_log_votes', F.col('average_rating') / (log_votes + 1))
+        .withColumn('genres_array', genres_array)
+        .withColumn('primary_genre', genres_array.getItem(0))
+        .withColumn('movies_age', 2026 - F.col('start_year'))
+        # cast, потому что возвращает bigint/long
+        .withColumn('decade', (F.floor(F.col('start_year') / 10) * 10).cast('int'))
+    )
+
 def main() -> None:
     with SparkSession.builder.appName("imdb-bronze-to-silver").getOrCreate() as spark:
         spark.sparkContext.setLogLevel("WARN")
@@ -71,6 +87,7 @@ def main() -> None:
             RATINGS_SCHEMA
         )
         movies = clean_and_join(basic, ratings)
+        movies = add_features(movies)
         movies.printSchema()
         # truncate=False убирает '...', если строчка длинная
         movies.show(5, truncate=False)
