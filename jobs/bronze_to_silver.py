@@ -1,4 +1,4 @@
-from pyspark.sql import SparkSession, DataFrame
+from pyspark.sql import SparkSession, DataFrame, functions as F
 from pyspark.sql.types import StructType, StringType, StructField, DoubleType, IntegerType
 
 BASICS_SCHEMA = StructType([
@@ -29,6 +29,32 @@ def read_imdb_tsv(spark: SparkSession, path: str, schema: StructType) -> DataFra
         .csv(path)
     )
 
+def clean_and_join(basics: DataFrame, ratings: DataFrame) -> DataFrame:
+    # последовательное изменение таблиц (не как в постгрес)
+    movies = (
+        basics.filter(F.col('titleType') == 'movie')
+        .select(
+            F.col('tconst'),
+            F.col('primaryTitle').alias('title'),
+            F.expr('TRY_CAST(startYear AS INT)').alias('start_year'),
+            F.expr('TRY_CAST(runtimeMinutes AS INT)').alias('runtime_minutes'),
+            F.col('genres'),
+        )
+        .filter(
+            F.col('start_year').between(1890,2026)
+            & F.col('runtime_minutes').between(20, 400)
+            & F.col('genres').isNotNull()
+        )
+    )
+
+    ratings_clean = ratings.select(
+        F.col('tconst'),
+        F.col('averageRating').alias('average_rating'),
+        F.col('numVotes').alias('num_votes')
+    )
+
+    return movies.join(ratings_clean, on='tconst', how='inner')
+
 def main() -> None:
     with SparkSession.builder.appName("imdb-bronze-to-silver").getOrCreate() as spark:
         spark.sparkContext.setLogLevel("WARN")
@@ -44,8 +70,10 @@ def main() -> None:
             "hdfs://namenode:8020/imdb/bronze/title.ratings.tsv.gz",
             RATINGS_SCHEMA
         )
-        basic.show(5, truncate=False)
-        ratings.show(5, truncate=False)
+        movies = clean_and_join(basic, ratings)
+        movies.printSchema()
+        # truncate=False убирает '...', если строчка длинная
+        movies.show(5, truncate=False)
 
 if __name__ == '__main__':
     main()
