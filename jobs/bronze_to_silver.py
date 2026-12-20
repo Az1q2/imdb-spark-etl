@@ -71,6 +71,31 @@ def add_features(df: DataFrame) -> DataFrame:
         .withColumn('decade', (F.floor(F.col('start_year') / 10) * 10).cast('int'))
     )
 
+def validate_silver(df: DataFrame) -> int:
+    # agg чтобы спарк одним батчем просчитать каунты
+    stats = df.agg(
+        F.count('*').alias('total_rows'),
+        F.count_distinct('tconst').alias('unique_tconst'),
+        # аналог case when ... then ... else ...
+        F.sum(F.when(F.col('tconst').isNull(), 1). otherwise(0)).alias('null_tconst'),
+        # ~ инверсия
+        F.sum(
+            F.when(~F.col('average_rating').between(1.0, 10.0) | (F.col('num_votes') <= 0), 1).otherwise(0)
+            ).alias('bad_ratings'),
+    ).collect()[0]
+
+    total = stats['total_rows']
+    if total == 0:
+        raise ValueError('Dataset пуст')
+    if stats['null_tconst'] > 0:
+        raise ValueError(f'{stats["null_tconst"]} пустых id')
+    if stats['unique_tconst'] != total:
+        raise ValueError(f'Найдены дубликаты {stats["unique_tconst"]} != {total}')
+    if stats['bad_ratings'] > 0:
+        raise ValueError(f'Количество невалидных рейтингов: {stats["bad_ratings"]} ')
+
+    return total
+
 def main() -> None:
     with SparkSession.builder.appName("imdb-bronze-to-silver").getOrCreate() as spark:
         spark.sparkContext.setLogLevel("WARN")
@@ -88,6 +113,10 @@ def main() -> None:
         )
         movies = clean_and_join(basic, ratings)
         movies = add_features(movies)
+        movies.cache()
+        total_rows = validate_silver(movies)
+        # вместо 353025 -> 313,025
+        print(f'Этап сильвер закончен: кол-во строк {total_rows:,}')
         movies.printSchema()
         # truncate=False убирает '...', если строчка длинная
         movies.show(5, truncate=False)
