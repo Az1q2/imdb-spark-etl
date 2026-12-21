@@ -89,6 +89,11 @@ services:
       - "8080"
     environment:
       - HADOOP_CONF_DIR=/opt/spark/conf
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_PORT=5432
+      - POSTGRES_HOST=postgres
     ports:
       - '8080:8080'
     volumes:
@@ -125,6 +130,11 @@ services:
       - spark://spark-master:7077
     environment:
       - HADOOP_CONF_DIR=/opt/spark/conf
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_PORT=5432
+      - POSTGRES_HOST=postgres
     ports:
       - '8081:8081'
     volumes:
