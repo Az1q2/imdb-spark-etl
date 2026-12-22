@@ -1,6 +1,6 @@
 import os
 
-from pyspark.sql import SparkSession
+from pyspark.sql import SparkSession, DataFrame, functions as F
 
 SILVER_PATH = "hdfs://namenode:8020/imdb/silver/movies"
 
@@ -22,6 +22,21 @@ def get_postgres_config() -> tuple[str, dict[str, str]]:
     }
     return jdbc_url, properties
 
+def build_genre_stats(df: DataFrame) -> DataFrame:
+    return (
+        df.withColumn('genre', F.explode(F.col('genres_array')))
+        .groupBy('genre')
+        .agg(
+            F.count('*').alias('movie_count'),
+            F.round(F.avg('average_rating'), 2).alias('avg_rating'),
+            F.round(F.percentile_approx('average_rating', 0.5), 2).alias('median_rating'),
+            F.sum('num_votes').alias('total_votes'),
+            F.round(F.avg('runtime_minutes'), 1).alias('avg_runtime_minutes'),
+            F.round(F.avg('rating_to_log_votes'), 3).alias('avg_rating_to_log_votes'),
+        )
+        .orderBy(F.col('movie_count').desc())
+    )
+
 def main() -> None:
     jdbc_url, _ = get_postgres_config()
     with SparkSession.builder.appName('imdb-silver-to-gold').getOrCreate() as spark:
@@ -29,8 +44,8 @@ def main() -> None:
         print(f'JDBC: {jdbc_url}')
 
         silver = spark.read.parquet(SILVER_PATH)
-        silver.printSchema()
-        silver.show(5, truncate=False)
+        genre_stats = build_genre_stats(silver)
+        genre_stats.show(30, truncate=False)
 
 if __name__ == '__main__':
     main()
