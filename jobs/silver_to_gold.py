@@ -37,6 +37,29 @@ def build_genre_stats(df: DataFrame) -> DataFrame:
         .orderBy(F.col('movie_count').desc())
     )
 
+def build_decade_stats(spark: SparkSession, df: DataFrame) -> DataFrame:
+    df.createOrReplaceTempView('movies_silver')
+    return spark.sql(""" 
+        WITH decade_agg AS (SELECT decade,
+                                   COUNT(*)                       AS movie_count,
+                                   ROUND(AVG(average_rating), 2)  AS avg_rating,
+                                   ROUND(AVG(runtime_minutes), 1) AS avg_runtime_minutes,
+                                   SUM(num_votes)                 AS total_votes,
+                                   ROUND(100.0 * SUM(CASE WHEN average_rating >= 7.0 THEN 1 ELSE 0 END) / COUNT(*),
+                                         1)                       AS pct_high_rated
+                            FROM movies_silver
+                            GROUP BY decade)
+        SELECT decade,
+               movie_count,
+               avg_rating,
+               ROUND(avg_rating - LAG(avg_rating) OVER (ORDER BY decade), 2) AS rating_diff_vs_prev_decade,
+               avg_runtime_minutes,
+               total_votes,
+               pct_high_rated
+        FROM decade_agg
+        ORDER BY decade
+    """)
+
 def main() -> None:
     jdbc_url, _ = get_postgres_config()
     with SparkSession.builder.appName('imdb-silver-to-gold').getOrCreate() as spark:
@@ -46,6 +69,9 @@ def main() -> None:
         silver = spark.read.parquet(SILVER_PATH)
         genre_stats = build_genre_stats(silver)
         genre_stats.show(30, truncate=False)
+        decade_stats = build_decade_stats(spark, silver)
+        decade_stats.show(30, truncate=False)
+
 
 if __name__ == '__main__':
     main()
