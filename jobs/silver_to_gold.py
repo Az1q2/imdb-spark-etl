@@ -1,5 +1,6 @@
 import os
 
+from pyspark.sql.window import Window
 from pyspark.sql import SparkSession, DataFrame, functions as F
 
 SILVER_PATH = "hdfs://namenode:8020/imdb/silver/movies"
@@ -60,6 +61,37 @@ def build_decade_stats(spark: SparkSession, df: DataFrame) -> DataFrame:
         ORDER BY decade
     """)
 
+def build_top_movies_by_genre_decade(
+        df: DataFrame,
+        min_votes: int = 1000,
+        top_n: int = 5,
+) -> DataFrame:
+    window_spec = Window.partitionBy('decade', 'genre').orderBy(
+        F.col('average_rating').desc(),
+        F.col('num_votes').desc(),
+    )
+
+    return (
+        df.filter(F.col('num_votes') >= min_votes)
+        .withColumn('genre', F.explode(F.col('genres_array')))
+        .withColumn('rank_in_genre_decade', F.row_number().over(window_spec))
+        .filter(F.col('rank_in_genre_decade') <= top_n)
+        .select(
+            'decade',
+            'genre',
+            'rank_in_genre_decade',
+            'tconst',
+            'title',
+            'start_year',
+            'runtime_minutes',
+            'average_rating',
+            'num_votes',
+            'rating_to_log_votes',
+        )
+        .orderBy('decade', 'genre', 'rank_in_genre_decade')
+    )
+
+
 def main() -> None:
     jdbc_url, _ = get_postgres_config()
     with SparkSession.builder.appName('imdb-silver-to-gold').getOrCreate() as spark:
@@ -71,6 +103,10 @@ def main() -> None:
         genre_stats.show(30, truncate=False)
         decade_stats = build_decade_stats(spark, silver)
         decade_stats.show(30, truncate=False)
+        top_movies = build_top_movies_by_genre_decade(silver)
+        top_movies.filter(
+            (F.col('decade') == 2010) & (F.col('genre') == 'Drama')
+        ).show(5, truncate=False)
 
 
 if __name__ == '__main__':
