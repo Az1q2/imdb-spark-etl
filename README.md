@@ -20,7 +20,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **Bronze** | HDFS `/imdb/bronze` | `.tsv.gz` — `226.2 M` (`452.5 M` с репл. `2×`) | Сырые дампы IMDb без изменений |
 | **Silver** | HDFS `/imdb/silver/movies` | Parquet, 14 партиций `decade=1890..2020` — `11.6 M` (`23.1 M` с репл. `2×`) | Очистка, приведение типов, `inner join`, 6 признаков, валидация (`313,025` строк, **~19.5× компактнее** Bronze) |
-| **Gold** | PostgreSQL 18 (`imdb`) | 3 таблицы — **`192 kB`** суммарно | `mart_genre_stats` (`27` строк, `16 kB`), `mart_decade_stats` (`14` строк, `8 kB`), `mart_top_movies_by_genre_decade` (`1,252` строки, `168 kB`) |
+| **Gold** | PostgreSQL 18 (`imdb`) | 3 таблицы — **`216 kB`** суммарно | `mart_genre_stats` (`27` строк, `16 kB`), `mart_decade_stats` (`14` строк, `8 kB`), `mart_top_movies_by_genre_decade` (`1,252` строки, `192 kB`) |
 
 ---
 
@@ -38,7 +38,17 @@ flowchart LR
 - **Явные схемы и безопасный парсинг TSV.** В `bronze_to_silver.py` заданы `BASICS_SCHEMA` и `RATINGS_SCHEMA` (без дорогого `inferSchema`), `nullValue=r'\N'` и `quote='\u0000'`. В Pandas-бенчмарке — полный эквивалент (`keep_default_na=False`, `na_values=[r'\N']`, `quoting=csv.QUOTE_NONE`), чтобы незакрытые кавычки `"` не склеивали строки, а названия фильмов `"None"`/`"NA"` не превращались в `NaN`.
 - **Очистка и валидация за 1 проход.** `TRY_CAST` для битых значений года/длительности, фильтрация диапазонов до `join` и `explode`, а проверки качества в `validate_silver` (пустой датасет, `NULL` в `tconst`, дубликаты, невалидные рейтинги/голоса) объединены в один `agg(...)` + `cache()`, чтобы не сканировать данные 4 раза.
 - **Партиционированный Silver Parquet.** `repartition('decade')` перед `partitionBy('decade')` даёт 14 аккуратных папок вместо множества мелких файлов; `silver_to_gold.py` читает схему прямо из Parquet и использует Column Pruning.
-- **DataFrame API и Spark SQL по задаче.** Разворот жанров (`F.explode` + `percentile_approx`) и топ-N по группам (`Window.partitionBy('decade', 'genre')` + `row_number()`) написаны через DataFrame API, а динамика по десятилетиям (`CTE` + `LAG`) — на Spark SQL через временный `TempView`.
+- **DataFrame API и Spark SQL по задаче.** Разворот жанров (`F.explode` + `percentile_approx`) и топ-N по группам (`Window.partitionBy('decade', 'genre')`, `row_number()` + `dense_rank()`) написаны через DataFrame API, а динамика по десятилетиям (`CTE` + `LAG`) — на Spark SQL через временный `TempView`.
+- **Broadcast Join и физический план (`.explain`).** В `mart_top_movies_by_genre_decade` крошечный `genre_stats` (`27` строк) присоединяется через `F.broadcast(...)` для расчёта `rating_vs_genre_avg`, исключая `Shuffle` большой таблицы. Вывод `explain(mode='formatted')` подтверждает `BroadcastHashJoin`, единый `Exchange` + `Sort` для обоих окон (`row_number` и `dense_rank`), `InMemoryTableScan` из `silver.cache()` и `AdaptiveSparkPlan` (`AQE`):
+  ```text
+  AdaptiveSparkPlan (25)
+  +- Sort (24)
+     +- Exchange (23) [rangepartitioning(decade, genre, rank_in_genre_decade, 200)]
+        +- Project (22)
+           +- BroadcastHashJoin LeftOuter BuildRight (21)
+              :- Filter (11) -> Window (dense_rank) -> Window (row_number) -> Sort -> Exchange (hashpartitioning) -> ... -> InMemoryTableScan
+              +- BroadcastExchange (20) -> HashAggregate -> Exchange -> HashAggregate -> ... -> InMemoryTableScan
+  ```
 - **JDBC без сюрпризов.** `silver.cache()` / `unpersist()` не дают перечитывать Silver 3 раза при записи 3 витрин. Запись идёт батчами (`batchsize=10000`) с `mode='overwrite'` и `truncate=true`, чтобы при перезаписи сохранялись структура таблицы, индексы и права.
 - **Секреты вне кода и логов.** Креды БД лежат в `.env`, прокидываются только в `postgres`, `spark-master` и `spark-worker` (принцип минимальных привилегий), читаются через `os.environ[...]` (fail-fast). Пароль передаётся в `properties`, а не в `jdbc_url`, и в логи печатается только адрес.
 - **Наблюдаемость.** `eventLog` пишется в HDFS `/spark-events` с `zstd`-сжатием и доступен в Spark History Server (`localhost:18080`) после завершения джоб.
