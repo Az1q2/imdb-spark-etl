@@ -1,4 +1,4 @@
-.PHONY: up up-build down restart-worker ps logs silver hdfs-ls hdfs-du hdfs-fsck
+.PHONY: up up-build down restart-worker ps logs silver gold psql hdfs-ls hdfs-du hdfs-fsck
 
 SPARK_SUBMIT := docker compose exec spark-master /opt/spark/bin/spark-submit
 path ?= /imdb
@@ -26,6 +26,9 @@ logs:
 silver:
 	$(SPARK_SUBMIT) /opt/spark/jobs/bronze_to_silver.py
 
+gold:
+	$(SPARK_SUBMIT) /opt/spark/jobs/silver_to_gold.py
+
 # По умолчанию /imdb, но можно передать путь: make hdfs-ls path=/imdb/silver/movies
 hdfs-ls:
 	docker compose exec namenode hdfs dfs -ls $(path)
@@ -35,3 +38,6 @@ hdfs-du:
 
 hdfs-fsck:
 	docker compose exec namenode hdfs fsck /imdb
+
+psql:
+	docker compose exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
