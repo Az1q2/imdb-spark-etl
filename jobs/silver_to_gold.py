@@ -91,23 +91,33 @@ def build_top_movies_by_genre_decade(
         .orderBy('decade', 'genre', 'rank_in_genre_decade')
     )
 
+def write_to_postgres(df: DataFrame, table_name: str, jdbc_url: str, properties: dict[str, str]) -> None:
+    (
+        df.write.option('truncate', 'true')
+        .option('batchsize', '10000')
+        .jdbc(url=jdbc_url, table=table_name, mode='overwrite', properties=properties)
+     )
+    print(f'Записана таблица: {table_name}')
 
 def main() -> None:
-    jdbc_url, _ = get_postgres_config()
+    jdbc_url, properties = get_postgres_config()
     with SparkSession.builder.appName('imdb-silver-to-gold').getOrCreate() as spark:
         spark.sparkContext.setLogLevel('WARN')
         print(f'JDBC: {jdbc_url}')
 
         silver = spark.read.parquet(SILVER_PATH)
-        genre_stats = build_genre_stats(silver)
-        genre_stats.show(30, truncate=False)
-        decade_stats = build_decade_stats(spark, silver)
-        decade_stats.show(30, truncate=False)
-        top_movies = build_top_movies_by_genre_decade(silver)
-        top_movies.filter(
-            (F.col('decade') == 2010) & (F.col('genre') == 'Drama')
-        ).show(5, truncate=False)
+        silver.cache()
 
+        marts = {
+            'mart_genre_stats': build_genre_stats(silver),
+            'mart_decade_stats': build_decade_stats(spark, silver),
+            'mart_top_movies_by_genre_decade': build_top_movies_by_genre_decade(silver),
+        }
+
+        for table_name, mart_df in marts.items():
+            write_to_postgres(mart_df, table_name, jdbc_url, properties)
+
+        silver.unpersist()
 
 if __name__ == '__main__':
     main()
