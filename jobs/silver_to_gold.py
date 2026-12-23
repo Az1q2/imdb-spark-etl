@@ -63,6 +63,7 @@ def build_decade_stats(spark: SparkSession, df: DataFrame) -> DataFrame:
 
 def build_top_movies_by_genre_decade(
         df: DataFrame,
+        genre_stats: DataFrame,
         min_votes: int = 1000,
         top_n: int = 5,
 ) -> DataFrame:
@@ -70,21 +71,38 @@ def build_top_movies_by_genre_decade(
         F.col('average_rating').desc(),
         F.col('num_votes').desc(),
     )
+    rating_window = Window.partitionBy('decade', 'genre').orderBy(
+        F.col('average_rating').desc(),
+    )
+    genre_avg = genre_stats.select(
+        'genre',
+        F.col('avg_rating').alias('genre_avg_rating'),
+    )
 
     return (
         df.filter(F.col('num_votes') >= min_votes)
         .withColumn('genre', F.explode(F.col('genres_array')))
         .withColumn('rank_in_genre_decade', F.row_number().over(window_spec))
+        .withColumn('dense_rank_in_genre_decade', F.dense_rank().over(rating_window))
         .filter(F.col('rank_in_genre_decade') <= top_n)
+        # genre_stats содержит всего ~27 строк — Broadcast Join избегает Shuffle большой таблицы
+        .join(F.broadcast(genre_avg), on='genre', how='left')
+        .withColumn(
+            'rating_vs_genre_avg',
+            F.round(F.col('average_rating') - F.col('genre_avg_rating'), 2),
+        )
         .select(
             'decade',
             'genre',
             'rank_in_genre_decade',
+            'dense_rank_in_genre_decade',
             'tconst',
             'title',
             'start_year',
             'runtime_minutes',
             'average_rating',
+            'genre_avg_rating',
+            'rating_vs_genre_avg',
             'num_votes',
             'rating_to_log_votes',
         )
@@ -108,10 +126,15 @@ def main() -> None:
         silver = spark.read.parquet(SILVER_PATH)
         silver.cache()
 
+        genre_stats = build_genre_stats(silver)
+        top_movies = build_top_movies_by_genre_decade(silver, genre_stats)
+        print('--- Physical plan: mart_top_movies_by_genre_decade ---')
+        top_movies.explain(mode='formatted')
+
         marts = {
-            'mart_genre_stats': build_genre_stats(silver),
+            'mart_genre_stats': genre_stats,
             'mart_decade_stats': build_decade_stats(spark, silver),
-            'mart_top_movies_by_genre_decade': build_top_movies_by_genre_decade(silver),
+            'mart_top_movies_by_genre_decade': top_movies,
         }
 
         for table_name, mart_df in marts.items():
